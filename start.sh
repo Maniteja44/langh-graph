@@ -1,4 +1,4 @@
 #!/bin/bash
-cd /opt/nodej-s-app
-source /opt/.venv/bin/activate
-gunicorn -w 4 -b 0.0.0.0:10000 main:app
+set -e
+cd "$(dirname "$0")"
+exec uvicorn api_server:app --host 0.0.0.0 --port "${PORT:-8080}" --workers 2

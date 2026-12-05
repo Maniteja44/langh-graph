@@ -10,6 +10,9 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+remo.sqlite3
+remo.sqlite3-shm
+remo.sqlite3-wal
 .vscode/
 .idea/
 *.egg-info/

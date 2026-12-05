@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Remo — your code review assistant</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">remo<span>.</span></a>
+      <span class="tagline">Your code, your call.</span>
+      <div id="account" class="account" hidden>
+        <span id="account-name"></span>
+        <button id="delete-account" class="quiet danger">Delete my data</button>
+      </div>
+    </header>
+    <main>
+      <section id="setup" class="card setup" hidden>
+        <p class="eyebrow">Getting started</p>
+        <h1>Connect Remo to your own tools.</h1>
+        <p>Your provider credentials stay server-side. Remo never modifies repositories or deployments, and never executes repository code or deployment logs.</p>
+        <div id="setup-checks" class="setup-checks"></div>
+        <p id="setup-error" class="error" role="alert" hidden></p>
+        <a id="github-login" class="button" href="/auth/github/start">Connect GitHub</a>
+        <p class="muted">Server setup is required before connecting. See the README for the exact GitHub App, encryption, and AI Gateway configuration.</p>
+      </section>
+
+      <section id="workspace" hidden>
+        <div class="intro">
+          <p class="eyebrow">Remo / code review</p>
+          <h1>Review a pull request.<br><span>Keep every finding grounded.</span></h1>
+          <p>Choose one of your repositories and an open pull request. Remo checks the changed lines and available CI results, then cites the exact evidence behind each suggestion.</p>
+        </div>
+
+        <section class="card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">01 / GitHub</p>
+              <h2>Select a pull request</h2>
+            </div>
+            <button id="disconnect-github" class="quiet">Disconnect</button>
+          </div>
+          <div class="selectors">
+            <label>Repository<select id="repository"><option value="">Loading repositories…</option></select></label>
+            <label>Open pull request<select id="pull-request" disabled><option value="">Choose a repository first</option></select></label>
+          </div>
+          <p class="muted">The current MVP lists up to 100 repositories and 100 open pull requests per repository.</p>
+          <div class="approval">
+            <strong>Before review</strong>
+            <p>Clicking “Review selected PR” approves sending this PR’s redacted added lines and actual GitHub check results to the configured AI Gateway. No code is run and no changes are made to GitHub.</p>
+          </div>
+          <button id="review-button" class="button" disabled>Review selected PR</button>
+          <button id="decline-review" class="quiet" disabled>Decline review</button>
+          <div id="review-result" class="result" aria-live="polite"></div>
+        </section>
+
+        <section class="card">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">02 / Vercel</p>
+              <h2>Inspect a deployment</h2>
+            </div>
+            <button id="disconnect-vercel" class="quiet" hidden>Disconnect</button>
+          </div>
+          <p class="muted">Connect with a Vercel access token. Remo uses it only for project, deployment, and selected build-event reads.</p>
+          <p class="muted">Project selection shows up to 100 projects; deployments show the 20 most recent.</p>
+          <form id="vercel-connect" class="connect-form">
+            <label>Vercel access token<input id="vercel-token" type="password" autocomplete="off" placeholder="Paste token; it is not shown again" required></label>
+            <button class="button secondary" type="submit">Connect Vercel</button>
+          </form>
+          <div id="vercel-selection" hidden>
+            <div class="selectors">
+              <label>Project<select id="project"><option value="">Loading projects…</option></select></label>
+              <label>Deployment<select id="deployment" disabled><option value="">Choose a project first</option></select></label>
+            </div>
+            <div class="approval">
+              <strong>Before inspection</strong>
+              <p>Clicking “Inspect deployment” approves fetching this deployment’s metadata and recent build events. Secret-looking values in returned logs are redacted before display.</p>
+            </div>
+            <button id="inspect-button" class="button secondary" disabled>Inspect deployment</button>
+            <button id="decline-inspection" class="quiet" disabled>Decline inspection</button>
+            <div id="deployment-result" class="result" aria-live="polite"></div>
+          </div>
+        </section>
+        <p id="error" class="error" role="alert" hidden></p>
+      </section>
+    </main>
+    <footer><span>Remo</span><span>No repository or deployment writes · You approve every inspection</span></footer>
+  </body>
+</html>

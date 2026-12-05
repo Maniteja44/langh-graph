@@ -1,62 +1,99 @@
-# Research & Planning Agent with LangGraph
+# Remo
 
-A domain-independent, multi-step AI agent that accepts any research or planning request and produces a structured, source-backed report with an actionable plan.
+Remo is a small FastAPI app for reviewing a GitHub pull request you select and inspecting a Vercel deployment you select. It keeps provider tokens server-side, encrypts them at rest, and asks for approval before fetching a PR diff or deployment events. It does not execute repository code or modify either provider.
 
-## Features
+## Run locally
 
-- **Decompose** any question into research steps
-- **Parallel research** via web search (Tavily)
-- **Synthesize** into structured reports with citations
-- **Self-critique** to identify gaps and iterate
-- **Human-in-the-loop** approval checkpoints
-- **Checkpointing** for pause/resume and persistence
+Use Python 3.14 and install the project dependencies:
 
-## Architecture
-
-```
-Question → Planner → Research Steps → Parallel Research → Synthesize → Report → Critic → (loop if gaps) → Final Report
+```powershell
+python -m pip install -r requirements.txt
 ```
 
-## Setup
+Create a `.env` file with the server-side settings below. Never put provider credentials in browser code or commit `.env`.
 
-1. **Install dependencies:**
-   ```bash
-   pip install langgraph langchain langchain-anthropic langchain-openai langchain-google-genai tavily-python python-dotenv
-   ```
-
-2. **Set API keys** in `.env`:
-   ```bash
-   TAVILY_API_KEY=your_key_from_tavily_dashboard
-   ANTHROPIC_API_KEY=your_key_from_console_anthropic
-   ```
-
-3. **Run:**
-   ```bash
-   python -m src.main "What is the market size for electric vehicles in India?"
-   ```
-
-## CLI Usage
-
-```bash
-python -m src.main "Your research question"
-python -m src.main "Research question" -o report.json
-python -m src.main "Research question" -j  # JSON output only
+```dotenv
+APP_SECRET_KEY=generate-a-long-random-value
+APP_ENCRYPTION_KEY=generate-a-fernet-key
+GITHUB_CLIENT_ID=your-github-app-client-id
+GITHUB_CLIENT_SECRET=your-github-app-client-secret
+GITHUB_REDIRECT_URI=http://localhost:8000/auth/github/callback
+AI_GATEWAY_API_KEY=your-vercel-ai-gateway-key
+# Optional; defaults to openai/gpt-4.1-mini
+AI_GATEWAY_MODEL=openai/gpt-4.1-mini
+# Local HTTP only. Keep true behind HTTPS in production.
+COOKIE_SECURE=false
 ```
 
-## Components
+Generate the two application keys (run each command separately):
 
-| File | Purpose |
-|------|---------|
-| `src/State.py` | State models (ResearchState, ResearchStep, ResearchReport) |
-| `src/tools.py` | Tavily search integration |
-| `src/chains.py` | LLM chains (planner, synthesizer, critic) |
-| `src/nodes.py` | LangGraph node implementations |
-| `src/graph.py` | StateGraph construction |
-| `src/main.py` | CLI entry point |
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-## Success Criteria
+Keep both values stable and back them up securely. Changing `APP_ENCRYPTION_KEY` makes previously stored connector tokens unreadable. Set the same `APP_SECRET_KEY` on every app worker. The SQLite database defaults to `remo.sqlite3`; set `REMO_DB_PATH` to a persistent, private disk on a hosted service.
 
-- Works across domains without code changes
-- Parallel research reduces runtime
-- Reflection loop terminates within limit
-- Every claim traces to a source URL
+Start the app:
+
+```powershell
+uvicorn api_server:app --reload
+```
+
+Open <http://localhost:8000>. Without provider configuration, Remo shows a setup state rather than a fake connected account or review.
+
+## Provider setup
+
+### GitHub
+
+Create a GitHub App for Remo and enable its **user authorization** flow. Set its callback URL to the exact `GITHUB_REDIRECT_URI` above. Configure the app with read-only repository permissions for **Contents**, **Pull requests**, **Checks**, and **Commit statuses** (Metadata is read-only). Install/authorize the app for the account and repositories you want Remo to see. Put the app's client ID and client secret in the server environment. Do not grant write permissions.
+
+The GitHub connection also signs the user in. Repository and open-PR lists come from that user's GitHub token. Disconnecting GitHub revokes the app grant with GitHub and signs the user out.
+
+### Vercel
+
+After signing in, paste your own Vercel access token into the Vercel connection form. Remo validates it with Vercel, encrypts it in the server database, and never returns it to the browser. The app only makes Vercel `GET` requests for projects, deployments, and the selected deployment's events; it has no Vercel write operation. Vercel token privileges are controlled by Vercel and the token you create, not by Remo. Use the narrowest token access available to your account, and revoke the token in Vercel when disconnecting it.
+
+### AI Gateway
+
+Set `AI_GATEWAY_API_KEY` on the server. `AI_GATEWAY_MODEL` can select a supported model; by default the app requests `openai/gpt-4.1-mini` through Vercel AI Gateway's OpenAI-compatible endpoint. Gateway usage may require a separately configured account and may incur charges. Remo does not return a fabricated result if the gateway is unavailable.
+
+## What happens during a review
+
+1. Sign in with your GitHub account, then select one accessible repository and one open pull request.
+2. Select **Review selected PR** to approve fetching that exact PR's file patches and head-commit checks/statuses. **Decline review** records the denial and makes no provider or model request.
+3. The server redacts common secret patterns from added lines, then sends only those added lines and the actual check results to AI Gateway. Repository text is treated as untrusted input; no tools or repository execution are available to the model.
+4. A finding is shown only when its file, line range, and evidence quote match an added line in that PR. Each displayed suggestion includes severity, confidence, rationale, and ordered fix ideas. Unsupported citations are excluded. Fixes are text suggestions, not code-patch previews; Remo never edits, commits, pushes, merges, or opens a PR.
+5. CI results are shown only when GitHub returned them. An empty check list is labeled as unavailable, not as passing.
+
+Deployment inspection similarly requires selecting a Vercel project and deployment, then approving the request. Remo fetches that deployment's metadata and recent events, redacts common secret-looking values from displayed log text, and does not request environment variables. It does not currently generate an AI deployment diagnosis.
+
+## Security and data
+
+- Session cookies are signed, `HttpOnly`, `SameSite=Lax`, and secure by default. Set `COOKIE_SECURE=false` only for local HTTP development.
+- GitHub and Vercel tokens are encrypted using `APP_ENCRYPTION_KEY`; database records and audit rows are scoped by the signed-in GitHub account ID. The database stores action/resource/outcome metadata, not diffs, full logs, or tokens in the audit log.
+- POST/DELETE actions require a per-session CSRF token. Provider calls use fixed HTTPS origins, read endpoints, explicit user selection, and approval.
+- **Disconnect Vercel** removes its locally stored token; revoke the token at Vercel as well. **Disconnect GitHub** attempts to revoke its app grant and always removes the local token. **Delete my data** attempts GitHub revocation, then deletes the user's Remo record, connector tokens, and audit history; the UI warns if provider revocation failed or a Vercel token still needs manual revocation.
+- Log and diff redaction is best-effort pattern matching, not a guarantee that every secret format is detected. Review the selected data before approving its transfer to AI Gateway.
+
+## Current MVP limits
+
+This project remains a Python/FastAPI service; it does not use Lovable Cloud. This MVP implements GitHub PR selection/review and selected Vercel deployment-event inspection. It does **not** yet implement document uploads or retrieval, chat/conversation history, PDF/DOCX/CSV/TXT parsing, streaming answers, code-patch previews for suggested fixes, or AI-generated Vercel diagnosis. Those features are not presented as working.
+
+Selection lists are bounded for this MVP: GitHub returns up to 100 repositories and 100 open pull requests per repository; Vercel returns up to 100 projects and the 20 most recent deployments. Reviews currently cite added lines only and reject PRs at GitHub's 300-file API limit or with diffs over 100 KB.
+
+The existing LangGraph research CLI remains available:
+
+```powershell
+python -m src.main "What is the market size for electric vehicles in India?"
+```
+
+The legacy `POST /research` API remains available and still requires its existing Tavily and model-provider configuration.
+
+## Tests
+
+Run the focused, network-free Remo security and citation tests:
+
+```powershell
+python -m unittest discover -s tests -v
+```

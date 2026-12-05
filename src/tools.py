@@ -91,4 +91,4 @@ def search_tool_factory() -> callable:
 # Create a tool for LangGraph
 def create_search_tool() -> callable:
     """Create search tool instance for use in the agent graph."""
-    return search_web_lc
+    return search_tool_factory()

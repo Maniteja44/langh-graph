@@ -19,8 +19,8 @@ GITHUB_CLIENT_ID=your-github-app-client-id
 GITHUB_CLIENT_SECRET=your-github-app-client-secret
 GITHUB_REDIRECT_URI=http://localhost:8000/auth/github/callback
 AI_GATEWAY_API_KEY=your-vercel-ai-gateway-key
-# Optional; defaults to openai/gpt-4.1-mini
-AI_GATEWAY_MODEL=openai/gpt-4.1-mini
+# Optional; defaults to a Vercel AI Gateway free-tier model
+AI_GATEWAY_MODEL=nvidia/nemotron-3.5-lightning-free
 # Local HTTP only. Keep true behind HTTPS in production.
 COOKIE_SECURE=false
 ```
@@ -56,7 +56,7 @@ After signing in, paste your own Vercel access token into the Vercel connection 
 
 ### AI Gateway
 
-Set `AI_GATEWAY_API_KEY` on the server. `AI_GATEWAY_MODEL` can select a supported model; by default the app requests `openai/gpt-4.1-mini` through Vercel AI Gateway's OpenAI-compatible endpoint. Gateway usage may require a separately configured account and may incur charges. Remo does not return a fabricated result if the gateway is unavailable.
+Set `AI_GATEWAY_API_KEY` on the server. By default, the app requests `nvidia/nemotron-3.5-lightning-free`, which Vercel lists as a free-tier model. Free-tier requests may be rate limited. `AI_GATEWAY_MODEL` can select another supported model, but paid models can incur charges; do not purchase AI Gateway credits or select a paid model if you want to keep usage free. Remo does not return a fabricated result if the gateway is unavailable.
 
 ## What happens during a review
 

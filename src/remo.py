@@ -570,7 +570,7 @@ async def _ai_review(
                 AI_GATEWAY_URL,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
-                    "model": os.getenv("AI_GATEWAY_MODEL", "openai/gpt-4.1-mini"),
+                    "model": os.getenv("AI_GATEWAY_MODEL", "nvidia/nemotron-3.5-lightning-free"),
                     "temperature": 0,
                     "max_tokens": 3000,
                     "response_format": {"type": "json_object"},

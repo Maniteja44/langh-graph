@@ -82,6 +82,38 @@ class ReviewEvidenceTests(unittest.TestCase):
         self.assertNotIn(jwt, redacted)
 
 
+class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ai_review_defaults_to_free_gateway_model(self):
+        class FakeResponse:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"choices": [{"message": {"content": '{"issues": []}'}}]}
+
+        class FakeClient:
+            def __init__(self):
+                self.request = None
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def post(self, _url, *, json, **_kwargs):
+                self.request = json
+                return FakeResponse()
+
+        client = FakeClient()
+        with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
+            with patch.object(remo.httpx, "AsyncClient", return_value=client):
+                findings, rejected = await remo._ai_review("owner/repo", 1, "abc123", {}, [])
+
+        self.assertEqual((findings, rejected), ([], 0))
+        self.assertEqual(client.request["model"], "nvidia/nemotron-3.5-lightning-free")
+
+
 class ConnectorSafetyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

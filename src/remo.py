@@ -583,9 +583,33 @@ async def _ai_review(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="The AI Gateway request failed. Try again shortly.") from exc
     if response.status_code >= 400:
+        try:
+            gateway_response = response.json()
+        except (ValueError, TypeError):
+            gateway_response = None
+        gateway_error = (
+            gateway_response.get("error")
+            if isinstance(gateway_response, dict)
+            else None
+        )
+
+        details = []
+        if isinstance(gateway_error, dict):
+            code = gateway_error.get("code") or gateway_error.get("type")
+            message = gateway_error.get("message")
+            if isinstance(code, str):
+                details.append(re.sub(r"\s+", " ", _redact_text(code)).strip()[:80])
+            if isinstance(message, str):
+                details.append(re.sub(r"\s+", " ", _redact_text(message)).strip()[:300])
+
+        detail = f"The AI Gateway returned an error ({response.status_code})."
+        if details:
+            detail += " " + " ".join(details)
+        else:
+            detail += " Check the Vercel AI Gateway logs for details."
         raise HTTPException(
             status_code=502,
-            detail=f"The AI Gateway returned an error ({response.status_code}). Check its key, model, and billing.",
+            detail=detail,
         )
     try:
         content = response.json()["choices"][0]["message"]["content"]

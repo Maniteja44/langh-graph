@@ -113,6 +113,39 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((findings, rejected), ([], 0))
         self.assertEqual(client.request["model"], "nvidia/nemotron-3.5-lightning-free")
 
+    async def test_ai_review_surfaces_redacted_gateway_error_details(self):
+        class FakeResponse:
+            status_code = 403
+
+            @staticmethod
+            def json():
+                return {
+                    "error": {
+                        "code": "customer_verification_required",
+                        "message": "Bearer test-token-value-123456 was rejected.",
+                    }
+                }
+
+        class FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def post(self, *_args, **_kwargs):
+                return FakeResponse()
+
+        from fastapi import HTTPException
+
+        with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
+            with patch.object(remo.httpx, "AsyncClient", return_value=FakeClient()):
+                with self.assertRaises(HTTPException) as context:
+                    await remo._ai_review("owner/repo", 1, "abc123", {}, [])
+
+        self.assertIn("customer_verification_required", context.exception.detail)
+        self.assertNotIn("test-token-value-123456", context.exception.detail)
+
 
 class ConnectorSafetyTests(unittest.TestCase):
     @classmethod

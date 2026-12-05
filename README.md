@@ -56,7 +56,7 @@ After signing in, paste your own Vercel access token into the Vercel connection 
 
 ### AI Gateway
 
-Set `AI_GATEWAY_API_KEY` on the server. By default, the app requests `nvidia/nemotron-3.5-lightning-free`, which Vercel lists as a free-tier model. Free-tier requests may be rate limited. `AI_GATEWAY_MODEL` can select another supported model, but paid models can incur charges; do not purchase AI Gateway credits or select a paid model if you want to keep usage free. Remo does not return a fabricated result if the gateway is unavailable.
+Set `AI_GATEWAY_API_KEY` on the server. By default, the app requests `nvidia/nemotron-3.5-lightning-free`, which Vercel lists as a free-tier model. Free-tier requests may be rate limited. `AI_GATEWAY_MODEL` can select another supported model, but paid models can incur charges; do not purchase AI Gateway credits or select a paid model if you want to keep usage free. Remo does not return a fabricated result if the gateway is unavailable. Gateway errors include the provider's error code and a redacted, length-limited message to help troubleshoot configuration or access issues.
 
 ## What happens during a review
 

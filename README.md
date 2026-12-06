@@ -22,6 +22,8 @@ CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
 AI_GATEWAY_API_KEY=your-cloudflare-workers-ai-token
 # Optional; defaults to this Cloudflare Workers AI model
 AI_GATEWAY_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast
+# Optional; use PostgreSQL in hosted deployments. If omitted, Remo uses SQLite.
+# REMO_DATABASE_URL=postgresql://user:password@host/database?sslmode=require
 # Local HTTP only. Keep true behind HTTPS in production.
 COOKIE_SECURE=false
 ```
@@ -33,7 +35,15 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep both values stable and back them up securely. Changing `APP_ENCRYPTION_KEY` makes previously stored connector tokens unreadable. Set the same `APP_SECRET_KEY` on every app worker. The SQLite database defaults to `remo.sqlite3`; set `REMO_DB_PATH` to a persistent, private disk on a hosted service.
+Keep both values stable and back them up securely. Changing `APP_ENCRYPTION_KEY` makes previously stored connector tokens unreadable. Set the same `APP_SECRET_KEY` on every app worker. The local SQLite database defaults to `remo.sqlite3`; set `REMO_DB_PATH` to change its location.
+
+### Persistent hosted database
+
+For a free hosted database, create a PostgreSQL project on [Neon](https://neon.com/) using its Free plan, then copy the pooled connection string from the Neon dashboard. In Render, open the `research-agent` service's **Environment** page and add `REMO_DATABASE_URL` with that connection string. Keep it private; saving the variable triggers a redeploy. Remo creates its tables automatically and uses PostgreSQL whenever `REMO_DATABASE_URL` is set; otherwise, it uses SQLite.
+
+Render Free web services have an ephemeral filesystem, so local SQLite data can be lost when the service spins down, restarts, or redeploys. Render's free Postgres databases also expire after 30 days; Neon lists its Free plan as permanent and requiring no credit card. Check the provider's current limits before storing important data.
+
+The new PostgreSQL database starts empty. After switching, sign in with GitHub again and reconnect Vercel if needed; existing SQLite users, connector tokens, and audit history are not automatically copied.
 
 Start the app:
 

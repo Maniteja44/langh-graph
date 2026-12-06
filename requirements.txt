@@ -12,4 +12,5 @@ itsdangerous==2.2.0
 uvicorn==0.54.0
 httpx==0.28.1
 cryptography==50.0.2
+psycopg[binary]==3.3.9
 # gunicorn removed - FastAPI requires uvicorn (ASGI) not gunicorn (WSGI)

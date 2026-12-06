@@ -25,7 +25,7 @@
         <div id="setup-checks" class="setup-checks"></div>
         <p id="setup-error" class="error" role="alert" hidden></p>
         <a id="github-login" class="button" href="/auth/github/start">Connect GitHub</a>
-        <p class="muted">Server setup is required before connecting. See the README for the exact GitHub App, encryption, and AI Gateway configuration.</p>
+        <p class="muted">Server setup is required before connecting. See the README for the exact GitHub App, encryption, and AI provider configuration.</p>
       </section>
 
       <section id="workspace" hidden>
@@ -50,7 +50,7 @@
           <p class="muted">The current MVP lists up to 100 repositories and 100 open pull requests per repository.</p>
           <div class="approval">
             <strong>Before review</strong>
-            <p>Clicking “Review selected PR” approves sending this PR’s redacted added lines and actual GitHub check results to the configured AI Gateway. No code is run and no changes are made to GitHub.</p>
+            <p>Clicking “Review selected PR” approves sending this PR’s redacted added lines and actual GitHub check results to Cloudflare Workers AI. No code is run and no changes are made to GitHub.</p>
           </div>
           <button id="review-button" class="button" disabled>Review selected PR</button>
           <button id="decline-review" class="quiet" disabled>Decline review</button>

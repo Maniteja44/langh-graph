@@ -83,7 +83,7 @@ class ReviewEvidenceTests(unittest.TestCase):
 
 
 class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_ai_review_defaults_to_free_gateway_model(self):
+    async def test_ai_review_defaults_to_free_cloudflare_model(self):
         class FakeResponse:
             status_code = 200
 
@@ -93,6 +93,7 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         class FakeClient:
             def __init__(self):
+                self.url = None
                 self.request = None
 
             async def __aenter__(self):
@@ -101,17 +102,30 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *_):
                 return None
 
-            async def post(self, _url, *, json, **_kwargs):
+            async def post(self, url, *, json, **_kwargs):
+                self.url = url
                 self.request = json
                 return FakeResponse()
 
         client = FakeClient()
-        with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"AI_GATEWAY_API_KEY": "test-key", "CLOUDFLARE_ACCOUNT_ID": "test-account"},
+            clear=True,
+        ):
             with patch.object(remo.httpx, "AsyncClient", return_value=client):
                 findings, rejected = await remo._ai_review("owner/repo", 1, "abc123", {}, [])
 
         self.assertEqual((findings, rejected), ([], 0))
-        self.assertEqual(client.request["model"], "nvidia/nemotron-3.5-lightning-free")
+        self.assertEqual(
+            client.url,
+            "https://api.cloudflare.com/client/v4/accounts/test-account/ai/v1/chat/completions",
+        )
+        self.assertEqual(client.request["model"], "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+
+    def test_gateway_is_not_ready_without_cloudflare_account_id(self):
+        with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
+            self.assertFalse(remo._gateway_ready())
 
     async def test_ai_review_surfaces_redacted_gateway_error_details(self):
         class FakeResponse:
@@ -120,10 +134,13 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
             @staticmethod
             def json():
                 return {
-                    "error": {
-                        "code": "customer_verification_required",
-                        "message": "Bearer test-token-value-123456 was rejected.",
-                    }
+                    "success": False,
+                    "errors": [
+                        {
+                            "code": 10000,
+                            "message": "Bearer test-token-value-123456 was rejected.",
+                        }
+                    ],
                 }
 
         class FakeClient:
@@ -138,12 +155,16 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         from fastapi import HTTPException
 
-        with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
+        with patch.dict(
+            os.environ,
+            {"AI_GATEWAY_API_KEY": "test-key", "CLOUDFLARE_ACCOUNT_ID": "test-account"},
+            clear=True,
+        ):
             with patch.object(remo.httpx, "AsyncClient", return_value=FakeClient()):
                 with self.assertRaises(HTTPException) as context:
                     await remo._ai_review("owner/repo", 1, "abc123", {}, [])
 
-        self.assertIn("customer_verification_required", context.exception.detail)
+        self.assertIn("10000", context.exception.detail)
         self.assertNotIn("test-token-value-123456", context.exception.detail)
 
 

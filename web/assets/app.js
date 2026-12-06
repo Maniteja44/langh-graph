@@ -199,7 +199,7 @@ async function showSetup(message = "") {
   const entries = [
     [status.github_oauth_configured, "GitHub App OAuth and callback URL"],
     [status.encryption_configured, "APP_ENCRYPTION_KEY for encrypted connector tokens"],
-    [status.ai_gateway_configured, "AI_GATEWAY_API_KEY for evidence-grounded PR reviews"],
+    [status.ai_gateway_configured, "Cloudflare Workers AI token and account ID for PR reviews"],
   ];
   for (const [ready, label] of entries) {
     checks.append(node("div", "", `${ready ? "✓ Ready" : "○ Required"} — ${label}`));

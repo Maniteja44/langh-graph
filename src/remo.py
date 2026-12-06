@@ -20,7 +20,7 @@ router = APIRouter()
 
 GITHUB_API = "https://api.github.com"
 VERCEL_API = "https://api.vercel.com"
-AI_GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
+DEFAULT_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 MAX_PATCH_CHARS = 100_000
 DB_PATH = os.getenv("REMO_DB_PATH", "remo.sqlite3")
 
@@ -77,7 +77,21 @@ def _github_setup_ready() -> bool:
 
 
 def _gateway_ready() -> bool:
-    return bool(os.getenv("AI_GATEWAY_API_KEY"))
+    return bool(os.getenv("AI_GATEWAY_API_KEY") and _gateway_url())
+
+
+def _gateway_url() -> str | None:
+    configured_url = os.getenv("AI_GATEWAY_URL")
+    if configured_url:
+        return configured_url
+
+    account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+    if not account_id:
+        return None
+    return (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{quote(account_id, safe='')}/ai/v1/chat/completions"
+    )
 
 
 def _init_db() -> None:
@@ -276,7 +290,7 @@ def parse_changed_lines(patch: str) -> dict[int, str]:
 
 def validate_findings(payload: Any, changed_files: dict[str, dict[int, str]]) -> tuple[list[dict], int]:
     if not isinstance(payload, dict) or not isinstance(payload.get("issues"), list):
-        raise HTTPException(status_code=502, detail="AI Gateway returned an unexpected review format.")
+        raise HTTPException(status_code=502, detail="The AI provider returned an unexpected review format.")
 
     valid: list[dict] = []
     rejected = 0
@@ -534,10 +548,14 @@ async def _ai_review(
     repository: str, pull_request: int, head_sha: str, changed_files: dict[str, dict[int, str]], checks: list
 ) -> tuple[list[dict], int]:
     api_key = os.getenv("AI_GATEWAY_API_KEY")
-    if not api_key:
+    gateway_url = _gateway_url()
+    if not api_key or not gateway_url:
         raise HTTPException(
             status_code=503,
-            detail="AI Gateway is not configured. Set AI_GATEWAY_API_KEY on the server.",
+            detail=(
+                "Cloudflare Workers AI is not configured. Set AI_GATEWAY_API_KEY and "
+                "CLOUDFLARE_ACCOUNT_ID on the server."
+            ),
         )
 
     evidence = {
@@ -567,10 +585,10 @@ async def _ai_review(
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
-                AI_GATEWAY_URL,
+                gateway_url,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
-                    "model": os.getenv("AI_GATEWAY_MODEL", "nvidia/nemotron-3.5-lightning-free"),
+                    "model": os.getenv("AI_GATEWAY_MODEL", DEFAULT_AI_MODEL),
                     "temperature": 0,
                     "max_tokens": 3000,
                     "response_format": {"type": "json_object"},
@@ -581,32 +599,37 @@ async def _ai_review(
                 },
             )
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="The AI Gateway request failed. Try again shortly.") from exc
+        raise HTTPException(status_code=502, detail="The AI provider request failed. Try again shortly.") from exc
     if response.status_code >= 400:
         try:
-            gateway_response = response.json()
+            provider_response = response.json()
         except (ValueError, TypeError):
-            gateway_response = None
-        gateway_error = (
-            gateway_response.get("error")
-            if isinstance(gateway_response, dict)
-            else None
-        )
+            provider_response = None
 
         details = []
-        if isinstance(gateway_error, dict):
-            code = gateway_error.get("code") or gateway_error.get("type")
-            message = gateway_error.get("message")
+        errors = []
+        if isinstance(provider_response, dict):
+            provider_error = provider_response.get("error")
+            provider_errors = provider_response.get("errors")
+            if isinstance(provider_error, dict):
+                errors.append(provider_error)
+            if isinstance(provider_errors, list):
+                errors.extend(error for error in provider_errors if isinstance(error, dict))
+        for provider_error in errors:
+            code = provider_error.get("code") or provider_error.get("type")
+            message = provider_error.get("message")
             if isinstance(code, str):
                 details.append(re.sub(r"\s+", " ", _redact_text(code)).strip()[:80])
+            elif isinstance(code, int):
+                details.append(str(code))
             if isinstance(message, str):
                 details.append(re.sub(r"\s+", " ", _redact_text(message)).strip()[:300])
 
-        detail = f"The AI Gateway returned an error ({response.status_code})."
+        detail = f"The AI provider returned an error ({response.status_code})."
         if details:
             detail += " " + " ".join(details)
         else:
-            detail += " Check the Vercel AI Gateway logs for details."
+            detail += " Check the provider configuration and daily usage limit."
         raise HTTPException(
             status_code=502,
             detail=detail,
@@ -615,7 +638,7 @@ async def _ai_review(
         content = response.json()["choices"][0]["message"]["content"]
         result = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise HTTPException(status_code=502, detail="The AI Gateway returned an invalid review.") from exc
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.") from exc
     return validate_findings(result, changed_files)
 
 
@@ -633,7 +656,10 @@ async def review_pull_request(
     if not _gateway_ready():
         raise HTTPException(
             status_code=503,
-            detail="AI Gateway is not configured. Set AI_GATEWAY_API_KEY on the server.",
+            detail=(
+                "Cloudflare Workers AI is not configured. Set AI_GATEWAY_API_KEY and "
+                "CLOUDFLARE_ACCOUNT_ID on the server."
+            ),
         )
 
     token = _get_token(user_id, "github")

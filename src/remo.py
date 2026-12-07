@@ -1,6 +1,7 @@
 """Authenticated, read-only GitHub and Vercel features for Remo."""
 
 import json
+import logging
 import os
 import re
 import secrets
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field, SecretStr
 from psycopg.rows import dict_row
 
 router = APIRouter()
+logger = logging.getLogger("remo")
 
 GITHUB_API = "https://api.github.com"
 VERCEL_API = "https://api.vercel.com"
@@ -355,8 +357,64 @@ def parse_changed_lines(patch: str) -> dict[int, str]:
     return changed
 
 
+def _parse_review_content(content: Any) -> Any:
+    """Parse model output into JSON, tolerating code fences and surrounding prose.
+
+    Returns None when no JSON value can be recovered.
+    """
+    if isinstance(content, (dict, list)):
+        return content
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    fenced = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL | re.IGNORECASE)
+    if fenced:
+        text = fenced.group(1)
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    for opener, closer in (("{", "}"), ("[", "]")):
+        start, end = text.find(opener), text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except ValueError:
+                continue
+    return None
+
+
+_ISSUE_LIST_KEYS = ("issues", "findings", "bugs", "problems", "results")
+
+
+def _normalize_review_payload(payload: Any) -> Any:
+    """Map common model variations onto the {"issues": [...]} shape.
+
+    Models in JSON mode often return a bare list, a differently named list key,
+    a single issue object, or null for "no issues". Anything else is returned
+    unchanged so validate_findings rejects it.
+    """
+    if isinstance(payload, list):
+        return {"issues": payload}
+    if not isinstance(payload, dict):
+        return payload
+    for key in _ISSUE_LIST_KEYS:
+        value = payload.get(key)
+        if isinstance(value, list):
+            return {"issues": value}
+        if isinstance(value, dict) and "file" in value:
+            return {"issues": [value]}
+        if key in payload and value is None:
+            return {"issues": []}
+    if "file" in payload and "evidence" in payload:
+        return {"issues": [payload]}
+    return payload
+
+
 def validate_findings(payload: Any, changed_files: dict[str, dict[int, str]]) -> tuple[list[dict], int]:
     if not isinstance(payload, dict) or not isinstance(payload.get("issues"), list):
+        shape = sorted(payload.keys())[:10] if isinstance(payload, dict) else type(payload).__name__
+        logger.warning("Unexpected AI review shape: %s", shape)
         raise HTTPException(status_code=502, detail="The AI provider returned an unexpected review format.")
 
     valid: list[dict] = []
@@ -638,7 +696,10 @@ async def _ai_review(
         "'issues' array and no other text. If no proven bug exists, return exactly {\"issues\": []}. "
         "Each issue must contain file, line_start, line_end, "
         "evidence (an exact quote from an added line), severity (critical/high/medium/low), "
-        "confidence (0..1), why, and fixes (an ordered array of suggested changes)."
+        "confidence (0..1), why, and fixes (an ordered array of suggested changes). "
+        "Example: {\"issues\": [{\"file\": \"src/app.py\", \"line_start\": 14, \"line_end\": 14, "
+        "\"evidence\": \"return account.name\", \"severity\": \"high\", \"confidence\": 0.9, "
+        "\"why\": \"account can be None here.\", \"fixes\": [\"Guard against None before reading name.\"]}]}"
     )
     user_prompt = json.dumps(
         {
@@ -704,10 +765,13 @@ async def _ai_review(
         )
     try:
         content = response.json()["choices"][0]["message"]["content"]
-        result = json.loads(content)
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.") from exc
-    return validate_findings(result, changed_files)
+    result = _parse_review_content(content)
+    if result is None:
+        logger.warning("AI review content was not parseable JSON (type=%s, length=%s)", type(content).__name__, len(content) if isinstance(content, str) else "n/a")
+        raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.")
+    return validate_findings(_normalize_review_payload(result), changed_files)
 
 
 @router.post("/api/github/review", dependencies=[Depends(_csrf)])

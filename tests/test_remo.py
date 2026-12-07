@@ -66,6 +66,33 @@ class ReviewEvidenceTests(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(rejected, 1)
 
+    def test_review_output_variations_are_normalized(self):
+        issue = {"file": "a.py", "evidence": "x"}
+        cases = {
+            "bare list": ([], {"issues": []}),
+            "findings key": ({"findings": [issue]}, {"issues": [issue]}),
+            "null issues": ({"issues": None}, {"issues": []}),
+            "single issue": (issue, {"issues": [issue]}),
+        }
+        for name, (payload, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(remo._normalize_review_payload(payload), expected)
+
+    def test_review_content_parsing_handles_fences_and_prose(self):
+        self.assertEqual(remo._parse_review_content('{"issues": []}'), {"issues": []})
+        self.assertEqual(remo._parse_review_content('```json\n{"issues": []}\n```'), {"issues": []})
+        self.assertEqual(
+            remo._parse_review_content('Here is the review: {"issues": []} Thanks!'), {"issues": []}
+        )
+        self.assertEqual(remo._parse_review_content({"issues": []}), {"issues": []})
+        self.assertIsNone(remo._parse_review_content("no json here"))
+
+    def test_truly_unexpected_review_shape_is_still_rejected(self):
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException):
+            remo.validate_findings(remo._normalize_review_payload({"summary": "looks fine"}), {})
+
     def test_log_and_diff_redaction_covers_common_token_shapes(self):
         bearer = "Bearer token-value-1234567890"
         github_token = "ghp_" + "A" * 36

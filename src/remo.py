@@ -765,67 +765,84 @@ async def _ai_review(
         },
         ensure_ascii=True,
     )
-    try:
-        async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(
-                gateway_url,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": os.getenv("AI_GATEWAY_MODEL", DEFAULT_AI_MODEL),
-                    "temperature": 0,
-                    "max_tokens": 3000,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail="The AI provider request failed. Try again shortly.") from exc
-    if response.status_code >= 400:
+    async def _request_review(temperature: float, reminder: str | None) -> Any:
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        if reminder:
+            messages.append({"role": "user", "content": reminder})
         try:
-            provider_response = response.json()
-        except (ValueError, TypeError):
-            provider_response = None
+            async with httpx.AsyncClient(timeout=90) as client:
+                response = await client.post(
+                    gateway_url,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": os.getenv("AI_GATEWAY_MODEL", DEFAULT_AI_MODEL),
+                        "temperature": temperature,
+                        "max_tokens": 3000,
+                        "messages": messages,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail="The AI provider request failed. Try again shortly.") from exc
+        if response.status_code >= 400:
+            try:
+                provider_response = response.json()
+            except (ValueError, TypeError):
+                provider_response = None
 
-        details = []
-        errors = []
-        if isinstance(provider_response, dict):
-            provider_error = provider_response.get("error")
-            provider_errors = provider_response.get("errors")
-            if isinstance(provider_error, dict):
-                errors.append(provider_error)
-            if isinstance(provider_errors, list):
-                errors.extend(error for error in provider_errors if isinstance(error, dict))
-        for provider_error in errors:
-            code = provider_error.get("code") or provider_error.get("type")
-            message = provider_error.get("message")
-            if isinstance(code, str):
-                details.append(re.sub(r"\s+", " ", _redact_text(code)).strip()[:80])
-            elif isinstance(code, int):
-                details.append(str(code))
-            if isinstance(message, str):
-                details.append(re.sub(r"\s+", " ", _redact_text(message)).strip()[:300])
+            details = []
+            errors = []
+            if isinstance(provider_response, dict):
+                provider_error = provider_response.get("error")
+                provider_errors = provider_response.get("errors")
+                if isinstance(provider_error, dict):
+                    errors.append(provider_error)
+                if isinstance(provider_errors, list):
+                    errors.extend(error for error in provider_errors if isinstance(error, dict))
+            for provider_error in errors:
+                code = provider_error.get("code") or provider_error.get("type")
+                message = provider_error.get("message")
+                if isinstance(code, str):
+                    details.append(re.sub(r"\s+", " ", _redact_text(code)).strip()[:80])
+                elif isinstance(code, int):
+                    details.append(str(code))
+                if isinstance(message, str):
+                    details.append(re.sub(r"\s+", " ", _redact_text(message)).strip()[:300])
 
-        detail = f"The AI provider returned an error ({response.status_code})."
-        if details:
-            detail += " " + " ".join(details)
-        else:
-            detail += " Check the provider configuration and daily usage limit."
-        raise HTTPException(
-            status_code=502,
-            detail=detail,
-        )
-    try:
-        content = response.json()["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.") from exc
-    result = _parse_review_content(content)
-    if result is None:
-        logger.warning("AI review content was not parseable JSON (type=%s, length=%s)", type(content).__name__, len(content) if isinstance(content, str) else "n/a")
-        raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.")
-    return validate_findings(_normalize_review_payload(result), changed_files)
+            detail = f"The AI provider returned an error ({response.status_code})."
+            if details:
+                detail += " " + " ".join(details)
+            else:
+                detail += " Check the provider configuration and daily usage limit."
+            raise HTTPException(
+                status_code=502,
+                detail=detail,
+            )
+        try:
+            return response.json()["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise HTTPException(status_code=502, detail="The AI provider returned an invalid review.") from exc
+
+    # JSON mode on this model sometimes emits mangled output (e.g. {"issues": ":[{"}), and
+    # temperature 0 would repeat it, so use plain prompting and retry once with a nudge.
+    reminder = (
+        "Your previous reply was not valid. Reply with ONLY one complete JSON object that starts "
+        "with {\"issues\": [ and ends with ]}, exactly like the example. No markdown, no commentary."
+    )
+    for temperature, note in ((0, None), (0.3, reminder)):
+        content = await _request_review(temperature, note)
+        parsed = _parse_review_content(content)
+        payload = _normalize_review_payload(parsed) if parsed is not None else None
+        if isinstance(payload, dict) and isinstance(payload.get("issues"), list):
+            return validate_findings(payload, changed_files)
+        preview = re.sub(r"\s+", " ", _redact_text(content if isinstance(content, str) else repr(content)))[:300]
+        logger.warning("Unusable AI review reply (temperature=%s) preview=%s", temperature, preview)
+    raise HTTPException(
+        status_code=502,
+        detail="The AI provider returned an unexpected review format. Please try again.",
+    )
 
 
 @router.post("/api/github/review", dependencies=[Depends(_csrf)])

@@ -157,6 +157,66 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(client.request["model"], "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 
+    async def _run_review_with_replies(self, replies):
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, content):
+                self._content = content
+
+            def json(self):
+                return {"choices": [{"message": {"content": self._content}}]}
+
+        class FakeClient:
+            def __init__(self):
+                self.requests = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def post(self, url, *, json, **_kwargs):
+                self.requests.append(json)
+                return FakeResponse(replies[min(len(self.requests), len(replies)) - 1])
+
+        client = FakeClient()
+        changed = {"sample.py": {2: "    return total / count"}}
+        with patch.dict(
+            os.environ,
+            {"AI_GATEWAY_API_KEY": "test-key", "CLOUDFLARE_ACCOUNT_ID": "test-account"},
+            clear=True,
+        ):
+            with patch.object(remo.httpx, "AsyncClient", return_value=client):
+                try:
+                    result = await remo._ai_review("o/r", 1, "abc", changed, [])
+                    error = None
+                except remo.HTTPException as exc:
+                    result, error = None, exc
+        return client, result, error
+
+    async def test_mangled_json_mode_reply_is_retried_without_json_mode(self):
+        good = (
+            '{"issues": [{"file": "sample.py", "line_start": 2, "line_end": 2, '
+            '"evidence": "return total / count", "severity": "high", "confidence": 0.9, '
+            '"why": "Divides by zero.", "fixes": ["Guard count == 0."]}]}'
+        )
+        client, result, error = await self._run_review_with_replies(['{"issues": ":[{"}', good])
+
+        self.assertIsNone(error)
+        self.assertEqual(len(result[0]), 1)
+        self.assertEqual(len(client.requests), 2)
+        self.assertTrue(all("response_format" not in request for request in client.requests))
+
+    async def test_two_unusable_replies_fail_with_a_clear_error(self):
+        client, result, error = await self._run_review_with_replies(['{"issues": ":[{"}'])
+
+        self.assertIsNone(result)
+        self.assertEqual(error.status_code, 502)
+        self.assertIn("unexpected review format", error.detail)
+        self.assertEqual(len(client.requests), 2)
+
     def test_gateway_is_not_ready_without_cloudflare_account_id(self):
         with patch.dict(os.environ, {"AI_GATEWAY_API_KEY": "test-key"}, clear=True):
             self.assertFalse(remo._gateway_ready())

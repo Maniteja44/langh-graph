@@ -73,6 +73,13 @@ class ReviewEvidenceTests(unittest.TestCase):
             "findings key": ({"findings": [issue]}, {"issues": [issue]}),
             "null issues": ({"issues": None}, {"issues": []}),
             "single issue": (issue, {"issues": [issue]}),
+            "empty object": ({"issues": {}}, {"issues": []}),
+            "empty string": ({"issues": ""}, {"issues": []}),
+            "none text": ({"issues": "No issues found."}, {"issues": []}),
+            "json string": ({"issues": '[{"file": "a.py", "evidence": "x"}]'}, {"issues": [issue]}),
+            "nested": ({"issues": {"issues": [issue]}}, {"issues": [issue]}),
+            "dict of issues": ({"issues": {"1": issue, "2": issue}}, {"issues": [issue, issue]}),
+            "issue object": ({"issues": issue}, {"issues": [issue]}),
         }
         for name, (payload, expected) in cases.items():
             with self.subTest(name):

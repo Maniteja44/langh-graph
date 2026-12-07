@@ -404,27 +404,55 @@ def _parse_review_content(content: Any) -> Any:
 
 
 _ISSUE_LIST_KEYS = ("issues", "findings", "bugs", "problems", "results")
+_NO_ISSUES_TEXT = {"", "none", "null", "n/a", "no issues", "no issues found", "no bugs", "[]", "{}"}
+
+
+def _coerce_issue_list(value: Any, depth: int = 0) -> list | None:
+    """Turn the many ways a model says "here are the issues" into a list, or None."""
+    if isinstance(value, list):
+        return value
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if text.lower().rstrip(".") in _NO_ISSUES_TEXT:
+            return []
+        try:
+            return _coerce_issue_list(json.loads(text), depth + 1) if depth < 3 else None
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        if not value:
+            return []
+        if "file" in value:
+            return [value]
+        if depth < 3:
+            for key in _ISSUE_LIST_KEYS:
+                if key in value:
+                    nested = _coerce_issue_list(value[key], depth + 1)
+                    if nested is not None:
+                        return nested
+        if all(isinstance(item, dict) and "file" in item for item in value.values()):
+            return list(value.values())
+    return None
 
 
 def _normalize_review_payload(payload: Any) -> Any:
     """Map common model variations onto the {"issues": [...]} shape.
 
     Models in JSON mode often return a bare list, a differently named list key,
-    a single issue object, or null for "no issues". Anything else is returned
-    unchanged so validate_findings rejects it.
+    a single issue object, an empty object/string or null for "no issues". Anything
+    else is returned unchanged so validate_findings rejects it.
     """
     if isinstance(payload, list):
         return {"issues": payload}
     if not isinstance(payload, dict):
         return payload
     for key in _ISSUE_LIST_KEYS:
-        value = payload.get(key)
-        if isinstance(value, list):
-            return {"issues": value}
-        if isinstance(value, dict) and "file" in value:
-            return {"issues": [value]}
-        if key in payload and value is None:
-            return {"issues": []}
+        if key in payload:
+            issues = _coerce_issue_list(payload[key])
+            if issues is not None:
+                return {"issues": issues}
     if "file" in payload and "evidence" in payload:
         return {"issues": [payload]}
     return payload
@@ -432,8 +460,15 @@ def _normalize_review_payload(payload: Any) -> Any:
 
 def validate_findings(payload: Any, changed_files: dict[str, dict[int, str]]) -> tuple[list[dict], int]:
     if not isinstance(payload, dict) or not isinstance(payload.get("issues"), list):
-        shape = sorted(payload.keys())[:10] if isinstance(payload, dict) else type(payload).__name__
-        logger.warning("Unexpected AI review shape: %s", shape)
+        if isinstance(payload, dict):
+            shape = {key: type(value).__name__ for key, value in list(payload.items())[:10]}
+        else:
+            shape = type(payload).__name__
+        try:
+            preview = re.sub(r"\s+", " ", _redact_text(json.dumps(payload, default=str)))[:300]
+        except (TypeError, ValueError):
+            preview = "<unserializable>"
+        logger.warning("Unexpected AI review shape: %s preview=%s", shape, preview)
         raise HTTPException(status_code=502, detail="The AI provider returned an unexpected review format.")
 
     valid: list[dict] = []

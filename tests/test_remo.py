@@ -196,6 +196,17 @@ class GatewayConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DatabaseBackendTests(unittest.TestCase):
+    def test_unreachable_postgres_falls_back_to_sqlite_instead_of_crashing(self):
+        with patch.dict(os.environ, {"REMO_DATABASE_URL": "postgresql://bad"}, clear=False):
+            with patch.object(
+                remo.psycopg, "connect", side_effect=remo.psycopg.OperationalError("auth failed")
+            ):
+                try:
+                    remo._init_db()
+                    self.assertIsNone(remo._database_url())
+                finally:
+                    remo._postgres_unavailable = False
+
     def test_postgres_initialization_uses_postgres_column_types(self):
         class FakeConnection:
             def __init__(self):
